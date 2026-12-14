@@ -415,21 +415,16 @@ bool sync_packages(MeasureGroup &meas)
             lidar_end_time = meas.lidar_beg_time + lidar_mean_scantime;
             ROS_WARN("Too few input point cloud!\n");
         }
-        else if (meas.lidar->points.back().curvature / double(1000) < 0.5 * lidar_mean_scantime)
-        {
-            lidar_end_time = meas.lidar_beg_time + lidar_mean_scantime;
-        }
         else
         {
-            scan_num ++;
-            if (meas.lidar->points.back().curvature / double(1000) > 0.05*2){
-                lidar_end_time = meas.lidar_beg_time;
-            }
-            else {
-                lidar_end_time = meas.lidar_beg_time + meas.lidar->points.back().curvature / double(1000);
-            }
-            
-            lidar_mean_scantime += (meas.lidar->points.back().curvature / double(1000) - lidar_mean_scantime) / scan_num;
+            // MID-360 offsets are relative to the header and can exceed 100 ms.
+            double offset_ms = 0.0;
+            for (const auto &point : meas.lidar->points)
+                offset_ms = std::max(offset_ms, static_cast<double>(point.curvature));
+            const double span = offset_ms / 1000.0;
+            lidar_end_time = meas.lidar_beg_time + span;
+            ++scan_num;
+            lidar_mean_scantime += (span - lidar_mean_scantime) / scan_num;
         }
 
         meas.lidar_end_time = lidar_end_time;
@@ -545,7 +540,7 @@ void publish_odometry(const ros::Publisher & pubOdomAftMapped)
 {
     odomAftMapped.header.frame_id = "camera_init";
     odomAftMapped.child_frame_id = "body";
-    odomAftMapped.header.stamp = ros::Time().fromSec(Measures.lidar_beg_time);// ros::Time().fromSec(lidar_end_time);
+    odomAftMapped.header.stamp = ros::Time().fromSec(lidar_end_time);
     set_posestamp(odomAftMapped.pose);
     pubOdomAftMapped.publish(odomAftMapped);
     auto P = kf.get_P();

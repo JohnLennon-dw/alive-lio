@@ -73,9 +73,13 @@ public:
     {
         
         if (use_cuda) {
+#ifdef ALIVE_CPU_ONLY
+            throw std::runtime_error("CPU-only ONNX Runtime cannot select CUDA");
+#else
             std::cout<<"Use CUDA" << std::endl;
             Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_CUDA(
                 session_options_, gpu_id));
+#endif
         }
         else {
             num_threads_ = std::thread::hardware_concurrency();

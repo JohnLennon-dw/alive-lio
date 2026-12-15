@@ -52,13 +52,13 @@ void Preprocess::set(bool feat_en, int lid_type, double bld_min, double bld_max,
   point_filter_num = pfilt_num;
 }
 
-void Preprocess::process(const livox_ros_driver::CustomMsg::ConstPtr &msg, PointCloudXYZI::Ptr &pcl_out)
+void Preprocess::process(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg, PointCloudXYZI::Ptr &pcl_out)
 {  
   avia_handler(msg);
   *pcl_out = pl_surf;
 }
 
-void Preprocess::process(const sensor_msgs::PointCloud2::ConstPtr &msg, PointCloudXYZI::Ptr &pcl_out)
+void Preprocess::process(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg, PointCloudXYZI::Ptr &pcl_out)
 {
   switch (lidar_type)
   {
@@ -85,7 +85,7 @@ void Preprocess::process(const sensor_msgs::PointCloud2::ConstPtr &msg, PointClo
   *pcl_out = pl_surf;
 }
 
-void Preprocess::avia_handler(const livox_ros_driver::CustomMsg::ConstPtr &msg)
+void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg)
 {
   pl_surf.clear();
   pl_surf_filtered.clear();
@@ -166,7 +166,7 @@ void Preprocess::avia_handler(const livox_ros_driver::CustomMsg::ConstPtr &msg)
         if (valid_num % point_filter_num == 0)
         {
 //          if(i==1){
-//              std::printf("Scan timestamp: %f, First point time: %f\n", msg->header.stamp.toSec(), msg->points[i].offset_time / float(1000000));
+//              std::printf("Scan timestamp: %f, First point time: %f\n", ros2_port::seconds(msg->header.stamp), msg->points[i].offset_time / float(1000000));
 //          }
           pl_full[i].x = msg->points[i].x;
           pl_full[i].y = msg->points[i].y;
@@ -187,7 +187,7 @@ void Preprocess::avia_handler(const livox_ros_driver::CustomMsg::ConstPtr &msg)
   }
 }
 
-void Preprocess::oust64_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
+void Preprocess::oust64_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 {
   pl_surf.clear();
   pl_corn.clear();
@@ -253,7 +253,7 @@ void Preprocess::oust64_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
   }
   else
   {
-    double time_stamp = msg->header.stamp.toSec();
+    double time_stamp = ros2_port::seconds(msg->header.stamp);
     // cout << "===================================" << endl;
     // printf("Pt size = %d, N_SCANS = %d\r\n", plsize, N_SCANS);
     for (int i = 0; i < pl_orig.points.size(); i++)
@@ -282,7 +282,7 @@ void Preprocess::oust64_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
   // pub_func(pl_surf, pub_corn, msg->header.stamp);
 }
 
-void Preprocess::velodyne_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
+void Preprocess::velodyne_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 {
     pl_surf.clear();
     pl_corn.clear();
@@ -410,7 +410,7 @@ void Preprocess::velodyne_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
         // 这个问题可能是雷达传输过程中的丢失重传造成的 也可能是雷达内部的bug
         if (std::abs(pl_orig.points[i].time) > (1.0 / SCAN_RATE) * 1.1){
 //            std::printf("PT timestamp out of range: %d    frame ts: %f  point ts: %f\n",
-//                       i, msg->header.stamp.toSec(), pl_orig.points[i].time);
+//                       i, ros2_port::seconds(msg->header.stamp), pl_orig.points[i].time);
             continue;
         }
 
@@ -474,7 +474,7 @@ void Preprocess::velodyne_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
     }
 }
 
-void Preprocess::hesai_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
+void Preprocess::hesai_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 {
     pl_surf.clear();
     pl_corn.clear();
@@ -614,7 +614,7 @@ void Preprocess::hesai_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
         if (std::abs(pl_orig.points[i].timestamp-min_timestamp) > (1.0 / SCAN_RATE) * 1.1){
           // std::cout<<"Skip point with too large timestamp: "<<pl_orig.points[i].timestamp-min_timestamp<<std::endl;
 //            std::printf("PT timestamp out of range: %d    frame ts: %f  point ts: %f\n",
-//                       i, msg->header.stamp.toSec(), pl_orig.points[i].time);
+//                       i, ros2_port::seconds(msg->header.stamp), pl_orig.points[i].time);
             continue;
         }
 
@@ -682,7 +682,7 @@ void Preprocess::hesai_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
     // std::cout<<"Point size after preprocess: "<<pl_surf.points.size()<<std::endl;
 }
 
-void Preprocess::livox_pcl_handler(const sensor_msgs::PointCloud2::ConstPtr &msg)
+void Preprocess::livox_pcl_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 {
   pl_surf.clear();
   pl_corn.clear();
@@ -1101,10 +1101,10 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl, vector<orgtype> &t
   }
 }
 
-void Preprocess::pub_func(PointCloudXYZI &pl, const ros::Time &ct)
+void Preprocess::pub_func(PointCloudXYZI &pl, const builtin_interfaces::msg::Time &ct)
 {
   pl.height = 1; pl.width = pl.size();
-  sensor_msgs::PointCloud2 output;
+  sensor_msgs::msg::PointCloud2 output;
   pcl::toROSMsg(pl, output);
   output.header.frame_id = "livox";
   output.header.stamp = ct;

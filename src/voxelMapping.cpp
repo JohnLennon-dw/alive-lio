@@ -43,6 +43,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 #include <omp.h>
+#include "ros2_port.hpp"
 #include <mutex>
 #include <math.h>
 #include <thread>
@@ -51,20 +52,16 @@
 #include <unistd.h>
 #include <Python.h>
 #include <so3_math.h>
-#include <ros/ros.h>
-#include <ros/package.h>
 #include <Eigen/Core>
 #include "IMU_Processing.hpp"
-#include <nav_msgs/Odometry.h>
-#include <nav_msgs/Path.h>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <pcl_conversions/pcl_conversions.h>
 #include <pcl/point_cloud.h>
 #include <pcl/filters/voxel_grid.h>
-#include <sensor_msgs/PointCloud2.h>
-#include <tf/transform_datatypes.h>
-#include <tf/transform_broadcaster.h>
-#include <geometry_msgs/Vector3.h>
-#include <livox_ros_driver/CustomMsg.h>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <geometry_msgs/msg/vector3.hpp>
+#include <livox_ros_driver2/msg/custom_msg.hpp>
 #include "preprocess.h"
 #include "voxel_map_util.hpp"
 #include <chrono>   // 연산 시간 체크를 위한 인클루딩
@@ -72,7 +69,7 @@
 #include <cmath>
 
 // Save cov
-#include "std_msgs/Float64MultiArray.h"
+#include <std_msgs/msg/float64_multi_array.hpp>
 
 // Onnx
 #include <onnxruntime_cxx_api.h>
@@ -128,7 +125,7 @@ vector<double>       extrinT(3, 0.0);
 vector<double>       extrinR(9, 0.0);
 deque<double>                     time_buffer;
 deque<PointCloudXYZI::Ptr>        lidar_buffer;
-deque<sensor_msgs::Imu::ConstPtr> imu_buffer;
+deque<sensor_msgs::msg::Imu::ConstSharedPtr> imu_buffer;
 
 PointCloudXYZI::Ptr featsFromMap(new PointCloudXYZI());
 PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
@@ -181,10 +178,10 @@ state_ikfom state_point;
 state_ikfom predicted_state_point;
 vect3 pos_lid;
 
-nav_msgs::Path path;
-nav_msgs::Odometry odomAftMapped;
-geometry_msgs::Quaternion geoQuat;
-geometry_msgs::PoseStamped msg_body_pose;
+nav_msgs::msg::Path path;
+nav_msgs::msg::Odometry odomAftMapped;
+geometry_msgs::msg::Quaternion geoQuat;
+geometry_msgs::msg::PoseStamped msg_body_pose;
 
 shared_ptr<Preprocess> p_pre(new Preprocess());
 shared_ptr<ImuProcess> p_imu(new ImuProcess());
@@ -231,7 +228,7 @@ FixedDeque<float> ori_buffer(static_cast<size_t>(buffer_len*3));
 void SigHandle(int sig)
 {
     flg_exit = true;
-    ROS_WARN("catch sig %d", sig);
+    PORT_WARN("catch sig %d", sig);
     sig_buffer.notify_all();
 }
 
@@ -298,24 +295,24 @@ void RGBpointBodyLidarToIMU(PointType const * const pi, PointType * const po)
     po->normal_x = pi->normal_x;
 }
 
-void standard_pcl_cbk(const sensor_msgs::PointCloud2::ConstPtr &msg)
+void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 {
     auto time_offset = lidar_time_offset;
     mtx_buffer.lock();
     scan_count ++;
     double preprocess_start_time = omp_get_wtime();
-    if (msg->header.stamp.toSec() + time_offset < last_timestamp_lidar)
+    if (ros2_port::seconds(msg->header.stamp) + time_offset < last_timestamp_lidar)
     {
-        ROS_ERROR("lidar loop back, clear buffer");
+        PORT_ERROR("lidar loop back, clear buffer");
         lidar_buffer.clear();
     }
 
     PointCloudXYZI::Ptr  ptr(new PointCloudXYZI());
     p_pre->process(msg, ptr);
     lidar_buffer.push_back(ptr);
-    // time_buffer.push_back(ros::Time::now().toSec() + time_offset);
-    time_buffer.push_back(msg->header.stamp.toSec() + time_offset);
-    last_timestamp_lidar = msg->header.stamp.toSec() + time_offset;
+    // time_buffer.push_back(ros2_port::now().toSec() + time_offset);
+    time_buffer.push_back(ros2_port::seconds(msg->header.stamp) + time_offset);
+    last_timestamp_lidar = ros2_port::seconds(msg->header.stamp) + time_offset;
     s_plot11[scan_count] = omp_get_wtime() - preprocess_start_time;
     mtx_buffer.unlock();
     sig_buffer.notify_all();
@@ -323,17 +320,17 @@ void standard_pcl_cbk(const sensor_msgs::PointCloud2::ConstPtr &msg)
 
 double timediff_lidar_wrt_imu = 0.0;
 bool   timediff_set_flg = false;
-void livox_pcl_cbk(const livox_ros_driver::CustomMsg::ConstPtr &msg)
+void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg)
 {
     mtx_buffer.lock();
     double preprocess_start_time = omp_get_wtime();
     scan_count ++;
-    if (msg->header.stamp.toSec() < last_timestamp_lidar)
+    if (ros2_port::seconds(msg->header.stamp) < last_timestamp_lidar)
     {
-        ROS_ERROR("lidar loop back, clear buffer");
+        PORT_ERROR("lidar loop back, clear buffer");
         lidar_buffer.clear();
     }
-    last_timestamp_lidar = msg->header.stamp.toSec();
+    last_timestamp_lidar = ros2_port::seconds(msg->header.stamp);
 
     if (!time_sync_en && abs(last_timestamp_imu - last_timestamp_lidar) > 10.0 && !imu_buffer.empty() && !lidar_buffer.empty() )
     {
@@ -357,29 +354,29 @@ void livox_pcl_cbk(const livox_ros_driver::CustomMsg::ConstPtr &msg)
     sig_buffer.notify_all();
 }
 
-void imu_cbk(const sensor_msgs::Imu::ConstPtr &msg_in)
+void imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr &msg_in)
 {
     publish_count ++;
-    sensor_msgs::Imu::Ptr msg(new sensor_msgs::Imu(*msg_in));
+    sensor_msgs::msg::Imu::SharedPtr msg(new sensor_msgs::msg::Imu(*msg_in));
 
     if (abs(timediff_lidar_wrt_imu) > 0.1 && time_sync_en)
     {
         msg->header.stamp = \
-        ros::Time().fromSec(timediff_lidar_wrt_imu + msg_in->header.stamp.toSec());
+        ros2_port::stamp(timediff_lidar_wrt_imu + ros2_port::seconds(msg_in->header.stamp));
     }
 
-    double timestamp = msg->header.stamp.toSec();
+    double timestamp = ros2_port::seconds(msg->header.stamp);
 
     if (timestamp < last_timestamp_imu)
     {
-        ROS_WARN("imu loop back, ignoring!!!");
-        ROS_WARN("current T: %f, last T: %f", timestamp, last_timestamp_imu);
+        PORT_WARN("imu loop back, ignoring!!!");
+        PORT_WARN("current T: %f, last T: %f", timestamp, last_timestamp_imu);
         return;
     }
     if (std::abs(msg->angular_velocity.x) > 10
         || std::abs(msg->angular_velocity.y) > 10
         || std::abs(msg->angular_velocity.z) > 10) {
-        ROS_WARN("Large IMU measurement!!! Drop Data!!! %.3f  %.3f  %.3f",
+        PORT_WARN("Large IMU measurement!!! Drop Data!!! %.3f  %.3f  %.3f",
                  msg->angular_velocity.x,
                  msg->angular_velocity.y,
                  msg->angular_velocity.z
@@ -413,7 +410,7 @@ bool sync_packages(MeasureGroup &meas)
         if (meas.lidar->points.size() <= 1) // time too little
         {
             lidar_end_time = meas.lidar_beg_time + lidar_mean_scantime;
-            ROS_WARN("Too few input point cloud!\n");
+            PORT_WARN("Too few input point cloud!\n");
         }
         else
         {
@@ -438,13 +435,13 @@ bool sync_packages(MeasureGroup &meas)
     }
 
     /*** push imu data, and pop from imu buffer ***/
-    double imu_time = imu_buffer.front()->header.stamp.toSec();
+    double imu_time = ros2_port::seconds(imu_buffer.front()->header.stamp);
     meas.imu.clear();
     mtx_buffer.lock();
     size_t num_imu = imu_buffer.size();
     while ((!imu_buffer.empty()) && (imu_time < lidar_end_time))
     {
-        imu_time = imu_buffer.front()->header.stamp.toSec();
+        imu_time = ros2_port::seconds(imu_buffer.front()->header.stamp);
         if(imu_time > lidar_end_time) break;
         meas.imu.push_back(imu_buffer.front());
         imu_buffer.pop_front();
@@ -464,7 +461,7 @@ PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
 PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
 
 
-void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
+void publish_frame_world(const ros2_port::Publisher & pubLaserCloudFull)
 {
     if(scan_pub_en)
     {
@@ -485,9 +482,9 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
 
         }
 
-        sensor_msgs::PointCloud2 laserCloudmsg;
+        sensor_msgs::msg::PointCloud2 laserCloudmsg;
         pcl::toROSMsg(laserCloudWorld, laserCloudmsg);
-        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+        laserCloudmsg.header.stamp = ros2_port::stamp(lidar_end_time);
         laserCloudmsg.header.frame_id = "camera_init";
         pubLaserCloudFull.publish(laserCloudmsg);
         publish_count -= PUBFRAME_PERIOD;
@@ -495,7 +492,7 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFull)
 
 }
 
-void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
+void publish_frame_body(const ros2_port::Publisher & pubLaserCloudFull_body)
 {
     PointCloudXYZI::Ptr laserCloudFullRes(dense_pub_en ? feats_undistort : feats_down_body);
     int size = laserCloudFullRes->points.size();
@@ -506,19 +503,19 @@ void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
                             &laserCloudIMUBody->points[i]);
     }
 
-    sensor_msgs::PointCloud2 laserCloudmsg;
+    sensor_msgs::msg::PointCloud2 laserCloudmsg;
     pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
-    laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+    laserCloudmsg.header.stamp = ros2_port::stamp(lidar_end_time);
     laserCloudmsg.header.frame_id = "body";
     pubLaserCloudFull_body.publish(laserCloudmsg);
     publish_count -= PUBFRAME_PERIOD;
 }
 
-void publish_map(const ros::Publisher & pubLaserCloudMap)
+void publish_map(const ros2_port::Publisher & pubLaserCloudMap)
 {
-    sensor_msgs::PointCloud2 laserCloudMap;
+    sensor_msgs::msg::PointCloud2 laserCloudMap;
     pcl::toROSMsg(*featsFromMap, laserCloudMap);
-    laserCloudMap.header.stamp = ros::Time().fromSec(lidar_end_time);
+    laserCloudMap.header.stamp = ros2_port::stamp(lidar_end_time);
     laserCloudMap.header.frame_id = "camera_init";
     pubLaserCloudMap.publish(laserCloudMap);
 }
@@ -536,11 +533,11 @@ void set_posestamp(T & out)
 
 }
 
-void publish_odometry(const ros::Publisher & pubOdomAftMapped)
+void publish_odometry(const ros2_port::Publisher & pubOdomAftMapped)
 {
     odomAftMapped.header.frame_id = "camera_init";
     odomAftMapped.child_frame_id = "body";
-    odomAftMapped.header.stamp = ros::Time().fromSec(lidar_end_time);
+    odomAftMapped.header.stamp = ros2_port::stamp(lidar_end_time);
     set_posestamp(odomAftMapped.pose);
     pubOdomAftMapped.publish(odomAftMapped);
     auto P = kf.get_P();
@@ -555,30 +552,30 @@ void publish_odometry(const ros::Publisher & pubOdomAftMapped)
         odomAftMapped.pose.covariance[i*6 + 5] = P(k, 2);
     }
 
-    static tf::TransformBroadcaster br;
-    tf::Transform                   transform;
-    tf::Quaternion                  q;
-    transform.setOrigin(tf::Vector3(odomAftMapped.pose.pose.position.x, \
-                                    odomAftMapped.pose.pose.position.y, \
-                                    odomAftMapped.pose.pose.position.z));
-    q.setW(odomAftMapped.pose.pose.orientation.w);
-    q.setX(odomAftMapped.pose.pose.orientation.x);
-    q.setY(odomAftMapped.pose.pose.orientation.y);
-    q.setZ(odomAftMapped.pose.pose.orientation.z);
-    transform.setRotation( q );
-    br.sendTransform( tf::StampedTransform( transform, odomAftMapped.header.stamp, "camera_init", "body" ) );
+    geometry_msgs::msg::TransformStamped body_tf;
+    body_tf.header = odomAftMapped.header;
+    body_tf.child_frame_id = "body";
+    body_tf.transform.translation.x = odomAftMapped.pose.pose.position.x;
+    body_tf.transform.translation.y = odomAftMapped.pose.pose.position.y;
+    body_tf.transform.translation.z = odomAftMapped.pose.pose.position.z;
+    body_tf.transform.rotation = odomAftMapped.pose.pose.orientation;
+    ros2_port::broadcast(body_tf);
 
-    static tf::TransformBroadcaster br_world;
-    transform.setOrigin(tf::Vector3(0, 0, 0));
-    q.setValue(p_imu->Initial_R_wrt_G.x(), p_imu->Initial_R_wrt_G.y(), p_imu->Initial_R_wrt_G.z(), p_imu->Initial_R_wrt_G.w());
-    transform.setRotation(q);
-    br_world.sendTransform(tf::StampedTransform(transform, odomAftMapped.header.stamp, "world", "camera_init"));
+    geometry_msgs::msg::TransformStamped world_tf;
+    world_tf.header.stamp = odomAftMapped.header.stamp;
+    world_tf.header.frame_id = "world";
+    world_tf.child_frame_id = "camera_init";
+    world_tf.transform.rotation.x = p_imu->Initial_R_wrt_G.x();
+    world_tf.transform.rotation.y = p_imu->Initial_R_wrt_G.y();
+    world_tf.transform.rotation.z = p_imu->Initial_R_wrt_G.z();
+    world_tf.transform.rotation.w = p_imu->Initial_R_wrt_G.w();
+    ros2_port::broadcast(world_tf);
 }
 
-void publish_path(const ros::Publisher pubPath)
+void publish_path(const ros2_port::Publisher pubPath)
 {
     set_posestamp(msg_body_pose);
-    msg_body_pose.header.stamp = ros::Time().fromSec(lidar_end_time);
+    msg_body_pose.header.stamp = ros2_port::stamp(lidar_end_time);
     msg_body_pose.header.frame_id = "camera_init";
 
     /*** if path is too large, the rvis will crash ***/
@@ -592,8 +589,8 @@ void publish_path(const ros::Publisher pubPath)
     }
 }
 
-void publish_semantic_pointcloud(const state_ikfom &state_point, const ros::Publisher & pubPlanar,
-                                 const ros::Publisher & pubNonPlanar,
+void publish_semantic_pointcloud(const state_ikfom &state_point, const ros2_port::Publisher & pubPlanar,
+                                 const ros2_port::Publisher & pubNonPlanar,
                                  const std::vector<ptpl> &planar_points,
                                  const std::vector<ptpo> &non_planar_points)
 {
@@ -619,9 +616,9 @@ void publish_semantic_pointcloud(const state_ikfom &state_point, const ros::Publ
 
         }
 
-        sensor_msgs::PointCloud2 laserCloudmsg;
+        sensor_msgs::msg::PointCloud2 laserCloudmsg;
         pcl::toROSMsg(laserCloudWorld, laserCloudmsg);
-        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+        laserCloudmsg.header.stamp = ros2_port::stamp(lidar_end_time);
         laserCloudmsg.header.frame_id = "camera_init";
 
         pubPlanar.publish(laserCloudmsg);
@@ -649,9 +646,9 @@ void publish_semantic_pointcloud(const state_ikfom &state_point, const ros::Publ
 
         }
 
-        sensor_msgs::PointCloud2 laserCloudmsg;
+        sensor_msgs::msg::PointCloud2 laserCloudmsg;
         pcl::toROSMsg(laserCloudWorld, laserCloudmsg);
-        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+        laserCloudmsg.header.stamp = ros2_port::stamp(lidar_end_time);
         laserCloudmsg.header.frame_id = "camera_init";
 
         pubNonPlanar.publish(laserCloudmsg);
@@ -659,7 +656,7 @@ void publish_semantic_pointcloud(const state_ikfom &state_point, const ros::Publ
     const size_t size_ptpl = planar_points.size();
 
     if (size_ptpl == 0){
-        ROS_WARN("No point-to-planar to publish.");
+        PORT_WARN("No point-to-planar to publish.");
     }
     else {
         publishPTPL(size_ptpl);
@@ -670,9 +667,9 @@ void publish_semantic_pointcloud(const state_ikfom &state_point, const ros::Publ
     return;
 }
 
-void publish_covariance(const ros::Publisher &pubCovariance)
+void publish_covariance(const ros2_port::Publisher &pubCovariance)
 {
-    std_msgs::Float64MultiArray msg;
+    std_msgs::msg::Float64MultiArray msg;
 
     const auto P = kf.get_P();
     
@@ -681,10 +678,10 @@ void publish_covariance(const ros::Publisher &pubCovariance)
         return std::vector<float>(block.data(), block.data() + 9);
 
     };
-    ros::Time t = ros::Time().fromSec(lidar_end_time);
+    builtin_interfaces::msg::Time t = ros2_port::stamp(lidar_end_time);
 
     msg.data.push_back(t.sec);
-    msg.data.push_back(t.nsec);
+    msg.data.push_back(t.nanosec);
 
 
     std::vector<int> indices = {0, 3, 12, 15, 18};
@@ -697,14 +694,14 @@ void publish_covariance(const ros::Publisher &pubCovariance)
     pubCovariance.publish(msg);
 }
 
-void publish_state(const ros::Publisher &pubState, const V3D &gyro_bias, const V3D &acc_bias, const V3D &velocity, const V3D &gravity)
+void publish_state(const ros2_port::Publisher &pubState, const V3D &gyro_bias, const V3D &acc_bias, const V3D &velocity, const V3D &gravity)
 {
-    std_msgs::Float64MultiArray msg;
+    std_msgs::msg::Float64MultiArray msg;
 
-    ros::Time t = ros::Time().fromSec(lidar_end_time);
+    builtin_interfaces::msg::Time t = ros2_port::stamp(lidar_end_time);
 
     msg.data.push_back(t.sec);
-    msg.data.push_back(t.nsec);
+    msg.data.push_back(t.nanosec);
 
     msg.data.push_back(gyro_bias(0));
     msg.data.push_back(gyro_bias(1));
@@ -725,11 +722,11 @@ void publish_state(const ros::Publisher &pubState, const V3D &gyro_bias, const V
     pubState.publish(msg);
 }
 
-void publish_condition_number(const ros::Publisher &pubConditionNumber) {
-    std_msgs::Float64MultiArray msg;
-    ros::Time t = ros::Time().fromSec(lidar_end_time);
+void publish_condition_number(const ros2_port::Publisher &pubConditionNumber) {
+    std_msgs::msg::Float64MultiArray msg;
+    builtin_interfaces::msg::Time t = ros2_port::stamp(lidar_end_time);
     msg.data.push_back(t.sec);
-    msg.data.push_back(t.nsec);
+    msg.data.push_back(t.nanosec);
 
     const auto &[low_cond, high_cond] = degeneracy_detector.get_cond_num_trans();
     const auto & [degeneracy_matrix, degeneracy_vector] = degeneracy_detector.get_degeneracy_block();
@@ -755,10 +752,10 @@ void publish_condition_number(const ros::Publisher &pubConditionNumber) {
     pubConditionNumber.publish(msg);
 }
 
-void publish_collected_data(const ros::Publisher &pubCovariance,
-                            const ros::Publisher &pubFinalState, const ros::Publisher &pubPredictedState,
-                            const ros::Publisher &pubFinalError, const ros::Publisher &pubPredictedError,
-                            const ros::Publisher &pubKFMeasuredError, const ros::Publisher &pubKFPredictedError,
+void publish_collected_data(const ros2_port::Publisher &pubCovariance,
+                            const ros2_port::Publisher &pubFinalState, const ros2_port::Publisher &pubPredictedState,
+                            const ros2_port::Publisher &pubFinalError, const ros2_port::Publisher &pubPredictedError,
+                            const ros2_port::Publisher &pubKFMeasuredError, const ros2_port::Publisher &pubKFPredictedError,
                             const state_ikfom &state_point,
                             const state_ikfom &predicted_state_point,
                             const Eigen::Matrix<double, 23, 1> &dx,
@@ -776,14 +773,14 @@ void publish_collected_data(const ros::Publisher &pubCovariance,
     publish_state(pubKFPredictedError, V3D(kf_predicted_dx.block<3, 1> (15, 0)), V3D(kf_predicted_dx.block<3, 1> (18, 0)), V3D(kf_predicted_dx.block<3, 1> (12, 0)), V3D(kf_predicted_dx.block<3, 1> (15, 0)));
 }
 
-void publish_network_output(const ros::Publisher &pubNetworkOutput, const V3D & v_global, const V3D & cov){
-    std_msgs::Float64MultiArray msg;
+void publish_network_output(const ros2_port::Publisher &pubNetworkOutput, const V3D & v_global, const V3D & cov){
+    std_msgs::msg::Float64MultiArray msg;
 
-    ros::Time t = ros::Time().fromSec(lidar_end_time);
+    builtin_interfaces::msg::Time t = ros2_port::stamp(lidar_end_time);
     // std::cout<<
 
     msg.data.push_back(t.sec);
-    msg.data.push_back(t.nsec);
+    msg.data.push_back(t.nanosec);
 
     msg.data.push_back(v_global(0));
     msg.data.push_back(v_global(1));
@@ -796,14 +793,14 @@ void publish_network_output(const ros::Publisher &pubNetworkOutput, const V3D & 
     pubNetworkOutput.publish(msg);
 }
 
-void publish_velocity(const ros::Publisher &pubVelocity, const std::vector<V3D> &vels){
-    std_msgs::Float64MultiArray msg;
+void publish_velocity(const ros2_port::Publisher &pubVelocity, const std::vector<V3D> &vels){
+    std_msgs::msg::Float64MultiArray msg;
 
-    ros::Time t = ros::Time().fromSec(lidar_end_time);
+    builtin_interfaces::msg::Time t = ros2_port::stamp(lidar_end_time);
     // std::cout<<
 
     msg.data.push_back(t.sec);
-    msg.data.push_back(t.nsec);
+    msg.data.push_back(t.nanosec);
 
     int num_data = vels.size();
 
@@ -907,7 +904,7 @@ void observation_model_share(state_ikfom &s, esekfom::dyn_share_datastruct<doubl
     effct_feat_num = ptpl_list.size();
     if (effct_feat_num < 1){
         ekfom_data.valid = false;
-        ROS_WARN("No Effective Points! \n");
+        PORT_WARN("No Effective Points! \n");
         return;
     }
     degeneracy_detector.init_information_matrix(effct_feat_num);
@@ -995,8 +992,8 @@ void observation_model_share(state_ikfom &s, esekfom::dyn_share_datastruct<doubl
 
 int main(int argc, char** argv)
 {
-    ros::init(argc, argv, "laserMapping");
-    ros::NodeHandle nh;
+    rclcpp::init(argc, argv);
+    ros2_port::NodeHandle nh;
 
     nh.param<double>("time_offset", lidar_time_offset, 0.0);
 
@@ -1073,7 +1070,7 @@ int main(int argc, char** argv)
         layer_size.push_back(layer_point_size[i]);
     }
 
-    path.header.stamp    = ros::Time::now();
+    path.header.stamp    = ros2_port::now();
     path.header.frame_id ="camera_init";
 
     /*** variables definition ***/
@@ -1088,6 +1085,8 @@ int main(int argc, char** argv)
     memset(res_last, -1000.0f, sizeof(res_last));
 
     // XXX 暂时现在lidar callback中固定转换到IMU系下
+    if (extrinT.size() != 3 || extrinR.size() != 9)
+        throw std::invalid_argument("mapping.extrinsic_T (3) and mapping.extrinsic_R (9) must be supplied");
     Lidar_T_wrt_IMU<<VEC_FROM_ARRAY(extrinT);
     Lidar_R_wrt_IMU<<MAT_FROM_ARRAY(extrinR);
     p_imu->set_extrinsic(Lidar_T_wrt_IMU, Lidar_R_wrt_IMU);
@@ -1102,8 +1101,9 @@ int main(int argc, char** argv)
     kf.init_dyn_share(get_f, df_dx, df_dw, observation_model_share, NUM_MAX_ITERATIONS, epsi);
 
 
-    std::string pkg_path = ros::package::getPath("alive_lio");
-    std::string model_path = pkg_path + "/onnx/model/" + model_name + ".onnx";
+    std::string model_dir;
+    nh.param<std::string>("localizability/model_dir", model_dir, std::string(ROOT_DIR) + "onnx/model");
+    std::string model_path = model_dir + "/" + model_name + ".onnx";
 
     degeneracy_detector.init_degeneracy_mode(degeneracy_detection_mode);
     VelocityEstimator velocity_estimator(buffer_len, remove_g, remove_bias,
@@ -1114,56 +1114,56 @@ int main(int argc, char** argv)
 
     
     /*** ROS subscribe initialization ***/
-    ros::Subscriber sub_pcl = p_pre->lidar_type == AVIA ? \
+    ros2_port::Subscriber sub_pcl = p_pre->lidar_type == AVIA ? \
         nh.subscribe(lid_topic, 200000, livox_pcl_cbk) : \
         nh.subscribe(lid_topic, 200000, standard_pcl_cbk);
-    ros::Subscriber sub_imu = nh.subscribe(imu_topic, 200000, imu_cbk);
-    ros::Publisher pubLaserCloudFull = nh.advertise<sensor_msgs::PointCloud2>
+    ros2_port::Subscriber sub_imu = nh.subscribe(imu_topic, 200000, imu_cbk);
+    ros2_port::Publisher pubLaserCloudFull = nh.advertise<sensor_msgs::msg::PointCloud2>
             ("/cloud_registered", 100000);
-    ros::Publisher pubLaserCloudFull_body = nh.advertise<sensor_msgs::PointCloud2>
+    ros2_port::Publisher pubLaserCloudFull_body = nh.advertise<sensor_msgs::msg::PointCloud2>
             ("/cloud_registered_body", 100000);
-    ros::Publisher pubLaserCloudEffect = nh.advertise<sensor_msgs::PointCloud2>
+    ros2_port::Publisher pubLaserCloudEffect = nh.advertise<sensor_msgs::msg::PointCloud2>
             ("/cloud_effected", 100000);
-    ros::Publisher pubLaserCloudMap = nh.advertise<sensor_msgs::PointCloud2>
+    ros2_port::Publisher pubLaserCloudMap = nh.advertise<sensor_msgs::msg::PointCloud2>
             ("/Laser_map", 100000);
-    ros::Publisher pubOdomAftMapped = nh.advertise<nav_msgs::Odometry>
+    ros2_port::Publisher pubOdomAftMapped = nh.advertise<nav_msgs::msg::Odometry>
             ("/Odometry", 100000);
-    ros::Publisher pubExtrinsic = nh.advertise<nav_msgs::Odometry>
+    ros2_port::Publisher pubExtrinsic = nh.advertise<nav_msgs::msg::Odometry>
             ("/Extrinsic", 100000);
-    ros::Publisher pubPath          = nh.advertise<nav_msgs::Path>
+    ros2_port::Publisher pubPath          = nh.advertise<nav_msgs::msg::Path>
             ("/path", 100000);
-    ros::Publisher voxel_map_pub =
-            nh.advertise<visualization_msgs::MarkerArray>("/planes", 10000);
+    ros2_port::Publisher voxel_map_pub =
+            nh.advertise<visualization_msgs::msg::MarkerArray>("/planes", 10000);
 
     // Planar vs Non-planar 시각화 publisher
-    ros::Publisher pubPlanar = nh.advertise<sensor_msgs::PointCloud2>("/planar_points", 100000);
-    ros::Publisher pubNonPlanar = nh.advertise<sensor_msgs::PointCloud2>("/non_planar_points", 100000);
+    ros2_port::Publisher pubPlanar = nh.advertise<sensor_msgs::msg::PointCloud2>("/planar_points", 100000);
+    ros2_port::Publisher pubNonPlanar = nh.advertise<sensor_msgs::msg::PointCloud2>("/non_planar_points", 100000);
 //------------------------------------------------------------------------------------------------------
     // Covariance
-    ros::Publisher pubCovariance = nh.advertise<std_msgs::Float64MultiArray>("/Covariance", 100000);
-    ros::Publisher pubFinalState = nh.advertise<std_msgs::Float64MultiArray>("/Final_state", 100000);
-    ros::Publisher pubPredictedState = nh.advertise<std_msgs::Float64MultiArray>("/Predicted_state", 100000);
-    ros::Publisher pubFinalError = nh.advertise<std_msgs::Float64MultiArray>("/Final_error", 100000);
-    ros::Publisher pubPredictedError = nh.advertise<std_msgs::Float64MultiArray>("/Predicted_error", 100000);
-    ros::Publisher pubKFMeasuredError = nh.advertise<std_msgs::Float64MultiArray>("/KFMearued_error", 100000);
-    ros::Publisher pubKFPredictedError = nh.advertise<std_msgs::Float64MultiArray>("/KFPredicted_error", 100000);
-    ros::Publisher pubNetworkOutput = nh.advertise<std_msgs::Float64MultiArray>("/NetworkOuput", 100000);
-    ros::Publisher pubConditionNumber = nh.advertise<std_msgs::Float64MultiArray>("/ConditionNumber", 100000);
+    ros2_port::Publisher pubCovariance = nh.advertise<std_msgs::msg::Float64MultiArray>("/Covariance", 100000);
+    ros2_port::Publisher pubFinalState = nh.advertise<std_msgs::msg::Float64MultiArray>("/Final_state", 100000);
+    ros2_port::Publisher pubPredictedState = nh.advertise<std_msgs::msg::Float64MultiArray>("/Predicted_state", 100000);
+    ros2_port::Publisher pubFinalError = nh.advertise<std_msgs::msg::Float64MultiArray>("/Final_error", 100000);
+    ros2_port::Publisher pubPredictedError = nh.advertise<std_msgs::msg::Float64MultiArray>("/Predicted_error", 100000);
+    ros2_port::Publisher pubKFMeasuredError = nh.advertise<std_msgs::msg::Float64MultiArray>("/KFMearued_error", 100000);
+    ros2_port::Publisher pubKFPredictedError = nh.advertise<std_msgs::msg::Float64MultiArray>("/KFPredicted_error", 100000);
+    ros2_port::Publisher pubNetworkOutput = nh.advertise<std_msgs::msg::Float64MultiArray>("/NetworkOuput", 100000);
+    ros2_port::Publisher pubConditionNumber = nh.advertise<std_msgs::msg::Float64MultiArray>("/ConditionNumber", 100000);
     
-    ros::Publisher pubNeuralVelocity = nh.advertise<std_msgs::Float64MultiArray>("/NeuralVelocities", 100000);
-    ros::Publisher pubPreinteVelocity = nh.advertise<std_msgs::Float64MultiArray>("/PreinteVelocities", 100000);
+    ros2_port::Publisher pubNeuralVelocity = nh.advertise<std_msgs::msg::Float64MultiArray>("/NeuralVelocities", 100000);
+    ros2_port::Publisher pubPreinteVelocity = nh.advertise<std_msgs::msg::Float64MultiArray>("/PreinteVelocities", 100000);
     // for Plane Map
     bool init_map = false;
 
     double sum_optimize_time = 0, sum_update_time = 0;
     int scan_index = 0;
-    signal(SIGINT, SigHandle);
-    ros::Rate rate(5000);
-    bool status = ros::ok();
+    // rclcpp owns SIGINT handling; no unsafe logging from a signal handler.
+    rclcpp::WallRate rate(5000);
+    bool status = rclcpp::ok();
     while (status)
     {
         if (flg_exit) break;
-        ros::spinOnce();
+        ros2_port::spin_once();
         if(sync_packages(Measures))
         {
             if (flg_first_scan)
@@ -1187,7 +1187,7 @@ int main(int argc, char** argv)
 
             if (feats_undistort->empty() || (feats_undistort == NULL))
             {
-                ROS_WARN("No point, skip this scan!\n");
+                PORT_WARN("No point, skip this scan!\n");
                 continue;
             }
 
@@ -1255,7 +1255,7 @@ int main(int argc, char** argv)
             /*** ICP and iterated Kalman filter update ***/
             if (feats_down_size < 5)
             {
-                ROS_WARN("No point, skip this scan!\n");
+                PORT_WARN("No point, skip this scan!\n");
                 continue;
             }
             
@@ -1393,7 +1393,7 @@ int main(int argc, char** argv)
             if (scan_semantic_publish_en)     publish_semantic_pointcloud(state_point, pubPlanar, pubNonPlanar,
                                                                             planar_points, non_planar_points);
         }
-        status = ros::ok();
+        status = rclcpp::ok();
         rate.sleep();
     }
     velocity_estimator.print_avg_elapsed_time();

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 2.8.3)
+cmake_minimum_required(VERSION 3.16)
 project(alive_lio)
 
 #SET(CMAKE_BUILD_TYPE "Debug")
@@ -18,7 +18,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -pthread -std=c++0x -std=c++17 -fexceptions")
 
-set(ONNX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/onnx/onnxruntime-linux-x64-gpu-1.18.0)
+set(ONNX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/onnx/onnxruntime-linux-x64-gpu-1.18.0" CACHE PATH "Existing ONNX Runtime 1.18.0 distribution")
+find_library(ONNX_RUNTIME_LIBRARY NAMES onnxruntime HINTS "${ONNX_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+if(NOT EXISTS "${ONNX_DIR}/include/onnxruntime_cxx_api.h")
+  message(FATAL_ERROR "Set ONNX_DIR to the verified ONNX Runtime installation")
+endif()
 
 include_directories(
   ${ONNX_DIR}/include
@@ -69,19 +73,11 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}   ${OpenMP_C_FLAGS}")
 find_package(PythonLibs REQUIRED)
 find_path(MATPLOTLIB_CPP_INCLUDE_DIRS "matplotlibcpp.h")
 
-find_package(catkin REQUIRED COMPONENTS
-  geometry_msgs
-  nav_msgs
-  sensor_msgs
-  roscpp
-  rospy
-  std_msgs
-  pcl_ros
-  tf
-  livox_ros_driver
-  message_generation
-  eigen_conversions
-)
+find_package(ament_cmake REQUIRED)
+set(ros_deps rclcpp sensor_msgs nav_msgs geometry_msgs std_msgs visualization_msgs tf2_ros livox_ros_driver2 pcl_conversions builtin_interfaces)
+foreach(dep IN LISTS ros_deps)
+  find_package(${dep} REQUIRED)
+endforeach()
 
 find_package(Eigen3 REQUIRED)
 find_package(PCL 1.8 REQUIRED)
@@ -90,39 +86,25 @@ find_package(PCL 1.8 REQUIRED)
 message(Eigen: ${EIGEN3_INCLUDE_DIR})
 
 include_directories(
-  ${catkin_INCLUDE_DIRS}
   ${EIGEN3_INCLUDE_DIR}
   ${PCL_INCLUDE_DIRS}
   ${PYTHON_INCLUDE_DIRS}
   ${Sophus_INCLUDE_DIRS}
   include)
 
-#add_message_files(
-#  FILES
-#  Pose6D.msg
-#)
-
-generate_messages(
- DEPENDENCIES
- geometry_msgs
-)
-
-catkin_package(
-  CATKIN_DEPENDS geometry_msgs nav_msgs roscpp rospy std_msgs message_runtime
-  DEPENDS EIGEN3 PCL Sophus
-  INCLUDE_DIRS
-)
-
 add_executable(alive_lio_node src/voxelMapping.cpp src/preprocess.cpp)
-target_link_libraries(alive_lio_node ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES} onnxruntime ${Sophus_LIBRARIES})
+ament_target_dependencies(alive_lio_node ${ros_deps})
+target_link_libraries(alive_lio_node ${PCL_LIBRARIES} ${PYTHON_LIBRARIES} ${ONNX_RUNTIME_LIBRARY} Boost::timer)
+if(TARGET Sophus::Sophus)
+  target_link_libraries(alive_lio_node Sophus::Sophus)
+else()
+  target_link_libraries(alive_lio_node ${Sophus_LIBRARIES})
+endif()
+set_target_properties(alive_lio_node PROPERTIES BUILD_RPATH "${ONNX_DIR}/lib" INSTALL_RPATH "${ONNX_DIR}/lib")
 target_include_directories(alive_lio_node PRIVATE ${PYTHON_INCLUDE_DIRS})
 
-add_executable(pandar_to_velodyne src/converter/pandar_to_velodyne.cpp)
-target_link_libraries(pandar_to_velodyne ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES})
-target_include_directories(pandar_to_velodyne PRIVATE ${PYTHON_INCLUDE_DIRS})
-
-add_executable(rs_to_velodyne src/converter/rs_to_velodyne.cpp)
-target_link_libraries(rs_to_velodyne ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES})
-target_include_directories(rs_to_velodyne PRIVATE ${PYTHON_INCLUDE_DIRS})
-
-
+# ROS1 sensor converters are not required for MID-360 and remain in the reference branch.
+install(TARGETS alive_lio_node DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/ros1_config_to_ros2.py DESTINATION lib/${PROJECT_NAME})
+ament_package()

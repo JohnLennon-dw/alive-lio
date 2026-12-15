@@ -4,6 +4,7 @@
 // Licensed under the GNU General Public License v2.0 (see LICENSE).
 
 #include <vector>
+#include "ros2_port.hpp"
 #include <iostream>
 #include <Eigen/Core>
 #include <chrono> 
@@ -142,7 +143,7 @@ public:
 
         for (int i=0; i < num_seq; i++) {
             auto imu_msg = v_imu[i];
-            const double t_meas = imu_msg->header.stamp.toSec();
+            const double t_meas = ros2_port::seconds(imu_msg->header.stamp);
 
             double gyro_x = imu_msg->angular_velocity.x;
             double gyro_y = imu_msg->angular_velocity.y;
